@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "koalas-bakery-backend",
   "main": "src/index.ts",
-  "compatibility_date": "2026-08-21"
+  "compatibility_date": "2026-08-21",
   // "compatibility_flags": [
   //   "nodejs_compat"
   // ],
@@ -15,12 +15,19 @@
   //     "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
   //   }
   // ],
-  // "r2_buckets": [
-  //   {
-  //     "binding": "MY_BUCKET",
-  //     "bucket_name": "my-bucket"
-  //   }
-  // ],
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "koalas-bakery",
+      "remote": true,
+    },
+  ],
+  "services": [
+    {
+      "binding": "FRONTEND",
+      "service": "koalas-bakery-frontend",
+    },
+  ],
   // "d1_databases": [
   //   {
   //     "binding": "MY_DB",

@@ -1,11 +1,14 @@
 import { createMiddleware } from "hono/factory";
-import type { Env } from "../types/types";
+import { getSignedCookie } from "hono/cookie";
 
-export const adminAuth = createMiddleware<Env>(async (c, next) => {
-  const authorization = c.req.header("Authorization");
-  const expected = c.env.BAKERY_ADMIN_SECRET;
+export const adminAuth = createMiddleware(async (c, next) => {
+  const cookie = await getSignedCookie(
+    c,
+    c.env.COOKIE_SIGN_SECRET,
+    "admin_session",
+  );
 
-  if (!expected || authorization !== `Bearer ${expected}`) {
+  if (cookie !== "authenticated") {
     return c.json({ error: "Unauthorized" }, 401);
   }
 

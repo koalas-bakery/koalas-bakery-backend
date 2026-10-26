@@ -3,6 +3,8 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import products from "./routes/products";
 import orders from "./routes/orders";
+import admin from "./routes/admin";
+import cart from "./routes/cart";
 
 const app = new Hono();
 
@@ -14,7 +16,8 @@ app.use(
       [c.env.FRONTEND_URL, "http://localhost:3000"].includes(origin)
         ? origin
         : "",
-    allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+    credentials: true,
+    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization"],
   }),
 );
@@ -34,9 +37,11 @@ app.notFound((c) => {
 });
 
 // 4. Routes
-app.get("/", (c) => c.text("niggeronies"));
+app.get("/", (c) => c.text("Koalas Bakery API"));
 
 app.route("/api/products", products);
 app.route("/api/orders", orders);
+app.route("/api/admin", admin);
+app.route("/api/cart", cart);
 
 export default app;

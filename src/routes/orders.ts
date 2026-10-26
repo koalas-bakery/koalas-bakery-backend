@@ -1,106 +1,39 @@
 import { Hono } from "hono";
 import { Resend } from "resend";
 import {
-  customerInfoValidator,
   orderInfoValidator,
-  orderLookupValidator,
-  orderStatusValidator,
-  uuidValidator,
+  orderTrackValidator,
 } from "../middleware/validators";
 import { getDB } from "../../utils/db";
-import { adminAuth } from "../middleware/auth";
-import { notifyProductRevalidation } from "../lib/revalidate";
 
 const orders = new Hono();
 
-async function sendOrderConfirmationEmail(env, orderNumber, customerName, email) {
-  const apiKey = env?.RESEND_API_KEY;
-  const from = env?.EMAIL_FROM || "onboarding@resend.dev";
+orders.post("/track", orderTrackValidator, async (c) => {
+  const db = getDB(c);
+  const { order_number, email, phone } = c.req.valid("json");
 
-  if (!apiKey || !email) {
-    return;
-  }
-
-  try {
-    const resend = new Resend(apiKey);
-    await resend.emails.send({
-      from,
-      to: [email],
-      subject: `Your Koalas Bakery order ${orderNumber} is confirmed`,
-      html: `
-        <p>Hi ${customerName},</p>
-        <p>Your order <strong>${orderNumber}</strong> has been placed successfully.</p>
-        <p>We will keep you updated as it moves through preparation and delivery.</p>
-        <p>Thanks for shopping with Koalas Bakery.</p>
+  const { data, error } = await db
+    .from("orders")
+    .select(
+      `
+        *,
+        order_items!inner (
+          product_id,
+          price_at_time,
+          quantity,
+          product_variants!inner (
+            size
+          ),
+          products!inner (
+            name
+          )
+        )
       `,
-      text: `Hi ${customerName}, your order ${orderNumber} has been placed successfully. Thanks for shopping with Koalas Bakery.`,
-    });
-  } catch (error) {
-    console.error("Resend email failed:", error);
-  }
-}
-
-orders.use("/all", adminAuth);
-orders.use("/:id/:status", adminAuth);
-orders.use("/:id", async (c, next) => {
-  if (c.req.method === "DELETE") return adminAuth(c, next);
-  await next();
-});
-
-orders.get("/all", async (c) => {
-  const db = getDB(c);
-
-  const { data, error } = await db
-    .from("orders")
-    .select(
-      `
-      *,
-      items:order_items(
-        quantity,
-        price_at_time,
-        size,
-        product:products(
-          id,
-          name,
-          type,
-          image_url
-        )
-      )
-    `,
     )
-    .order("created_at", { ascending: false });
-
-  if (error) return c.json({ error: "Orders not retrieved" }, 500);
-
-  return c.json(data ?? [], 200);
-});
-
-orders.post("/lookup", orderLookupValidator, async (c) => {
-  const db = getDB(c);
-  const { email, phone, order_id } = c.req.valid("json");
-
-  const { data, error } = await db
-    .from("orders")
-    .select(
-      `
-      *,
-      items:order_items(
-        quantity,
-        price_at_time,
-        size,
-        product:products(
-          id,
-          name,
-          type,
-          image_url
-        )
-      )
-    `,
-    )
-    .eq("phone", phone.trim())
-    .eq("email", email.trim().toLowerCase())
-    .eq("order_number", order_id.trim())
-    .maybeSingle();
+    .eq("order_number", order_number)
+    .eq("phone", phone)
+    .eq("email", email)
+    .single();
 
   if (error) return c.json({ error: "Order not retrieved" }, 500);
   if (!data) {
@@ -116,90 +49,206 @@ orders.post("", orderInfoValidator, async (c) => {
 
   const now = new Date();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  const randomBytes = new Uint8Array(2);
+  const yy = String(now.getFullYear()).slice(-2);
+
+  const ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const randomBytes = new Uint8Array(6);
   crypto.getRandomValues(randomBytes);
-  const randomCode = Array.from(randomBytes, (b) => b.toString(36))
-    .join("")
-    .toUpperCase()
-    .slice(0, 4);
-  const orderNumber = `KB-${mm}${dd}-${randomCode}`;
 
-  // Sort IDs natively to utilize C++ fast-path
-  const uniqueProductIds = Array.from(
-    new Set(body.products.map((p) => p.productId)),
-  ).sort();
+  const randomCode = Array.from(randomBytes)
+    .map((b) => ALPHABET[b % ALPHABET.length])
+    .join("");
 
-  // Sort body in-place to ensure DB locks rows in the same order (Zero deadlocks)
-  body.products.sort((a, b) =>
-    a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0,
-  );
+  const orderNumber = `KB-${yy}${mm}-${randomCode}`;
 
-  const { data: productsData, error: productsError } = await db
-    .from("products")
-    .select("id, price, stock, size, max_purchasable_limit")
-    .in("id", uniqueProductIds);
-
-  if (productsError) return c.json({ error: "Order placement failed" }, 500);
-  if (!productsData || productsData.length !== uniqueProductIds.length) {
-    return c.json({ error: "Order placement failed" }, 400);
-  }
-
-  const dbProductMap = new Map(productsData.map((p) => [p.id, p]));
-
-  let totalPrice = 0;
-
-  for (const bodyProduct of body.products) {
-    const dbProduct = dbProductMap.get(bodyProduct.productId)!;
-
-    if (
-      (dbProduct.size?.length > 0 &&
-        !dbProduct.size.includes(bodyProduct.size)) ||
-      bodyProduct.quantity > dbProduct.stock ||
-      bodyProduct.quantity > dbProduct.max_purchasable_limit
-    ) {
-      return c.json({ error: "Invalid product quantity/size" }, 400);
-    }
-
-    totalPrice += dbProduct.price * bodyProduct.quantity;
-  }
-
-  totalPrice = Math.round(totalPrice * 100) / 100;
-
-  // Build payload for RPC (order_id is handled natively by DB)
-  const orderItems = body.products.map((item) => ({
-    product_id: item.productId,
-    size: item.size ?? null,
-    quantity: item.quantity,
-    price_at_time: dbProductMap.get(item.productId)!.price,
-  }));
-
-  // Fire the single atomic transaction
   const { error: rpcError } = await db.rpc("place_order", {
     p_order_number: orderNumber,
     p_customer_name: body.customer_name,
     p_phone: body.phone,
     p_email: body.email,
     p_address: body.address,
-    p_total_price: totalPrice,
-    p_items: orderItems,
+    p_products: body.products,
   });
 
-  if (rpcError) return c.json({ error: "Order placement failed" }, 500);
+  if (rpcError) {
+    switch (rpcError.message) {
+      case "INSUFFICIENT_STOCK":
+        return c.json({ error: "Some items are out of stock" }, 409);
 
-  c.executionCtx.waitUntil(
-    sendOrderConfirmationEmail(
-      c.env,
-      orderNumber,
-      body.customer_name,
-      body.email,
-    ),
-  );
+      case "VARIANT_INACTIVE":
+        return c.json({ error: "Some items are no longer available" }, 409);
 
-  notifyProductRevalidation(
-    c.env,
-    c.executionCtx.waitUntil.bind(c.executionCtx),
-  );
+      case "PRODUCT_INACTIVE":
+        return c.json({ error: "Some items are no longer available" }, 409);
+
+      case "VARIANT_NOT_FOUND":
+        return c.json({ error: "Some items are no longer available" }, 400);
+
+      case "INVALID_PRODUCT_VARIANT":
+        return c.json({ error: "Invalid product selection" }, 400);
+
+      case "QUANTITY_LIMIT_EXCEEDED":
+        return c.json({ error: "Quantity exceeds the purchase limit" }, 400);
+
+      case "INVALID_QUANTITY":
+        return c.json({ error: "Invalid quantity" }, 400);
+
+      case "DUPLICATE_VARIANT":
+        return c.json({ error: "Duplicate product variant" }, 400);
+
+      case "INVALID_ORDER":
+        return c.json({ error: "Invalid order" }, 400);
+
+      default:
+        console.error("place_order RPC failed:", rpcError);
+        return c.json({ error: "Order placement failed" }, 500);
+    }
+  }
+
+  const resend = new Resend(c.env.RESEND_API_KEY);
+
+  const html = `<!doctype html>
+    <html lang="en">
+      <head>
+        <meta name="viewport" content="width=device-width" />
+        <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500&display=swap"
+          rel="stylesheet"
+        />
+        <title>Order Confirmation</title>
+        <style>
+          @media only screen and (max-width: 600px) {
+            .container {
+              width: 100% !important;
+            }
+            .content {
+              padding: 40px 24px !important;
+            }
+            .logo {
+              width: 220px !important;
+            }
+          }
+        </style>
+      </head>
+      <body
+        style="
+          margin: 0;
+          padding: 0;
+          background-color: #fff7e9;
+          font-family: &quot;Fredoka&quot;, Arial, Helvetica, sans-serif;
+          color: #552c1e;
+          font-weight: 500;
+          font-size: 14px;
+        "
+      >
+        <table
+          role="presentation"
+          width="100%"
+          cellpadding="0"
+          cellspacing="0"
+          border="0"
+          style="background-color: #fff7e9"
+        >
+          <tr>
+            <td align="center" style="padding: 40px 16px">
+              <table
+                role="presentation"
+                width="600"
+                cellpadding="0"
+                cellspacing="0"
+                border="0"
+                class="container"
+                style="
+                  width: 600px;
+                  max-width: 600px;
+                  background-color: #fff;
+                  border-radius: 28px;
+                "
+              >
+                <tr>
+                  <td align="center" class="content" style="padding: 60px 40px">
+                    <!-- Logo -->
+                    <img
+                      src="https://assets.koalasbakery.com/logo.svg"
+                      alt="Koala's Bakery"
+                      class="logo"
+                      width="260"
+                      style="
+                        display: block;
+                        width: 260px;
+                        max-width: 100%;
+                        height: auto;
+                        border: 0;
+                        margin: 0 auto;
+                      "
+                    />
+
+                    <!-- Thank you -->
+                    <p
+                      style="
+                        margin: 36px 0 0;
+                        font-family: 'Fredoka', Arial, Helvetica, sans-serif;
+                        font-size: 14px;
+                        line-height: 22px;
+                        font-weight: 500;
+                        color: #552c1e;
+                      "
+                    >
+                      Thank you for shopping with us!
+                    </p>
+
+                    <!-- Tracking -->
+                    <p
+                      style="
+                        margin: 28px 0 0;
+                        font-family: 'Fredoka', Arial, Helvetica, sans-serif;
+                        font-size: 13px;
+                        line-height: 20px;
+                        font-weight: 500;
+                        color: #552c1e;
+                      "
+                    >
+                      Here is your order number. Use it to track your order.
+                    </p>
+
+                    <p
+                      style="
+                        margin: 6px 0 0;
+                        font-family: monospace;
+                        font-size: 26px;
+                        line-height: 34px;
+                        font-weight: 700;
+                        letter-spacing: 2px;
+                        color: #552c1e;
+                      "
+                    >
+                      ${orderNumber}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+    </html>
+  `;
+
+  const { data, error } = await resend.emails.send({
+    from: "Koala's Bakery <orders@koalasbakery.com>",
+    to: [body.email],
+    subject: `Order #${orderNumber} Confirmed`,
+    html: html,
+  });
+
+  if (error) {
+    console.error("Resend email error", error);
+    return c.json(
+      { order_number: orderNumber, message: "Failed to send email" },
+      201,
+    );
+  }
 
   return c.json({ order_number: orderNumber }, 201);
 
@@ -211,54 +260,5 @@ orders.post("", orderInfoValidator, async (c) => {
    * insert new order_items rows for each product with newly made order_id and already fetched product_id with its price and the quantity from request body
    */
 });
-
-orders.patch("/:id/:status", orderStatusValidator, async (c) => {
-  const db = getDB(c);
-
-  const { id, status } = c.req.valid("param");
-
-  const { data, error } = await db
-    .from("orders")
-    .update({ status })
-    .eq("id", id)
-    .select("id");
-
-  if (error) return c.json({ error: "Status update failed" }, 500);
-  if (!data || data.length === 0)
-    return c.json({ error: "Order not found" }, 404);
-
-  return c.body(null, 200);
-});
-
-orders.delete("/:id", uuidValidator, async (c) => {
-  const db = getDB(c);
-
-  const { id } = c.req.valid("param");
-
-  const { count, error } = await db
-    .from("orders")
-    .update({ status: "cancelled" }, { count: "exact" })
-    .eq("id", id)
-    .eq("status", "placed");
-
-  if (error) return c.json({ error: "Cancellation failed" }, 500);
-
-  if (count === 0) {
-    return c.json({ error: "Order cannot be cancelled or was not found" }, 400);
-  }
-
-  return c.body(null, 204);
-});
-
-/**
- * placed
- * preparing
- * out for delivery
- * delivered
- * cancelled
- * returned/refunded
- *
- * custom status
- */
 
 export default orders;

@@ -4,5 +4,6 @@ export type Env = {
     SUPABASE_SERVICE_ROLE_KEY: string;
     BAKERY_ADMIN_SECRET: string;
     FRONTEND_URL?: string;
+    COOKIE_SIGN_SECRET?: string;
   };
 };
