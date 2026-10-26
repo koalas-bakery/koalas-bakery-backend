@@ -3,43 +3,44 @@
   "name": "koalas-bakery-backend",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-21",
-  // "compatibility_flags": [
-  //   "nodejs_compat"
-  // ],
-  // "vars": {
-  //   "MY_VAR": "my-variable"
-  // },
-  // "kv_namespaces": [
-  //   {
-  //     "binding": "MY_KV_NAMESPACE",
-  //     "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-  //   }
-  // ],
+
+  "vars": {
+    "FRONTEND_URL": "https://koalasbakery.com",
+  },
+
   "r2_buckets": [
     {
       "binding": "BUCKET",
-      "bucket_name": "koalas-bakery",
+      "bucket_name": "koalas-bakery-media",
       "remote": true,
     },
   ],
+
+  "routes": [
+    {
+      "pattern": "api.koalasbakery.com",
+      "custom_domain": true,
+    },
+  ],
+
+  "secrets": {
+    "required": [
+      "SUPABASE_URL",
+      "SUPABASE_SERVICE_ROLE_KEY",
+      "BAKERY_ADMIN_SECRET",
+      "COOKIE_SIGN_SECRET",
+      "RESEND_API_KEY",
+      "R2_URL",
+      "ACCESS_KEY_ID",
+      "SECRET_ACCESS_KEY",
+      "REVALIDATION_SECRET",
+    ],
+  },
+
   "services": [
     {
       "binding": "FRONTEND",
       "service": "koalas-bakery-frontend",
     },
   ],
-  // "d1_databases": [
-  //   {
-  //     "binding": "MY_DB",
-  //     "database_name": "my-database",
-  //     "database_id": ""
-  //   }
-  // ],
-  // "ai": {
-  //   "binding": "AI"
-  // },
-  // "observability": {
-  //   "enabled": true,
-  //   "head_sampling_rate": 1
-  // }
 }

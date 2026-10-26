@@ -323,6 +323,7 @@ admin.post("/upload", adminAuth, async (c) => {
       },
     },
   );
+  console.log(signedRequest.url.toString(), key);
 
   return c.json({
     upload_url: signedRequest.url.toString(),

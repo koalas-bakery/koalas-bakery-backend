@@ -9,16 +9,34 @@ import cart from "./routes/cart";
 const app = new Hono();
 
 // 1. CORS Middleware (Applied to all /api routes)
+// app.use(
+//   "/api/*",
+//   cors({
+//     origin: (origin, c) =>
+//       [c.env.FRONTEND_URL, "http://localhost:3000"].includes(origin)
+//         ? origin
+//         : "",
+//     credentials: true,
+//     allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+//     allowHeaders: ["Content-Type", "Authorization"],
+//   }),
+// );
 app.use(
   "/api/*",
   cors({
-    origin: (origin, c) =>
-      [c.env.FRONTEND_URL, "http://localhost:3000"].includes(origin)
-        ? origin
-        : "",
+    origin: (origin, c) => {
+      const allowedOrigins = [c.env.FRONTEND_URL];
+
+      return allowedOrigins.includes(origin) ? origin : "";
+    },
+
     credentials: true,
+
     allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+
     allowHeaders: ["Content-Type", "Authorization"],
+
+    maxAge: 86400,
   }),
 );
 
