@@ -311,19 +311,17 @@ admin.post("/upload", adminAuth, async (c) => {
   });
 
   const signedRequest = await client.sign(
-    new Request(`${c.env.R2_URL}/${key}?X-Amz-Expires=60`, {
+    new Request(`${c.env.R2_URL}/${key}?X-Amz-Expires=40`, {
       method: "PUT",
-      headers: {
-        "Content-Type": body.type,
-      },
+      headers: { "Content-Type": body.type },
     }),
     {
       aws: {
         signQuery: true,
+        allHeaders: true,
       },
     },
   );
-  console.log(signedRequest.url.toString(), key);
 
   return c.json({
     upload_url: signedRequest.url.toString(),

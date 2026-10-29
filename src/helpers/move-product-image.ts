@@ -22,7 +22,10 @@ export default async function moveProductImage(env, tempKey) {
   const permanentKey = `products/${crypto.randomUUID()}.webp`;
 
   await env.BUCKET.put(permanentKey, source.body, {
-    httpMetadata: source.httpMetadata,
+    httpMetadata: {
+      ...source.httpMetadata,
+      cacheControl: "public, max-age=31536000", // 1 year
+    },
   });
 
   const permanentObject = await env.BUCKET.head(permanentKey);
