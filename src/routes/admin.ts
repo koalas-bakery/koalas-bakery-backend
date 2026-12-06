@@ -238,7 +238,6 @@ admin.get("/orders/all", adminAuth, async (c) => {
   `,
     )
     .order("created_at", { ascending: false })
-    .limit(12);
 
   if (error) return c.json({ error: "Orders not retrieved" }, 500);
 
